@@ -78,9 +78,17 @@ def upsert_service_stats(
     return svc
 
 
-def list_services_with_stats(db: Session, *, stale_after_seconds: int = 300) -> list[dict]:
+def list_services_with_stats(
+    db: Session,
+    *,
+    stale_after_seconds: int = 300,
+    allowed_apps: set[str] | None = None,
+) -> list[dict]:
     now = datetime.now(UTC)
-    services = list(db.scalars(select(RegisteredService).order_by(RegisteredService.last_seen.desc())).all())
+    stmt = select(RegisteredService).order_by(RegisteredService.last_seen.desc())
+    if allowed_apps:
+        stmt = stmt.where(RegisteredService.app_name.in_(allowed_apps))
+    services = list(db.scalars(stmt).all())
     open_inc_counts = dict(
         db.execute(
             select(Incident.service, func.count(Incident.id))

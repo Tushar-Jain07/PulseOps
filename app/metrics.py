@@ -30,6 +30,7 @@ def compute_overview(
     *,
     window_minutes: int = 15,
     service: str | None = None,
+    allowed_services: set[str] | None = None,
     queue_backend: str = "memory",
     queue_depth: int = 0,
     processed_total: int = 0,
@@ -42,6 +43,30 @@ def compute_overview(
     stmt = select(LogEvent.latency_ms, LogEvent.status_code, LogEvent.level, LogEvent.timestamp).where(
         LogEvent.timestamp >= since
     )
+    if allowed_services is not None:
+        if not allowed_services:
+            return {
+                "window_minutes": window_minutes,
+                "service_filter": service,
+                "total_events": 0,
+                "total_error_events": 0,
+                "requests_per_sec": 0.0,
+                "error_rate": 0.0,
+                "p50_ms": 0.0,
+                "p95_ms": 0.0,
+                "p99_ms": 0.0,
+                "open_incidents": 0,
+                "total_incidents": 0,
+                "noise_reduction_pct": 0.0,
+                "anomalies_recent": 0,
+                "services_count": 0,
+                "queue_backend": queue_backend,
+                "queue_depth": queue_depth,
+                "processed_total": processed_total,
+                "simulator_running": simulator_running,
+                "active_outages": [],
+            }
+        stmt = stmt.where(LogEvent.service.in_(allowed_services))
     if service:
         stmt = stmt.where(LogEvent.service == service)
     events = db.execute(stmt).all()
@@ -60,6 +85,12 @@ def compute_overview(
     inc_open_stmt = select(func.count(Incident.id)).where(Incident.status == "open")
     inc_cluster_stmt = select(func.count(Incident.id)).where(Incident.kind == "error_cluster")
     anom_stmt = select(func.count(AnomalyEvent.id)).where(AnomalyEvent.detected_at >= since)
+    if allowed_services is not None:
+        err_stmt = err_stmt.where(LogEvent.service.in_(allowed_services))
+        inc_total_stmt = inc_total_stmt.where(Incident.service.in_(allowed_services))
+        inc_open_stmt = inc_open_stmt.where(Incident.service.in_(allowed_services))
+        inc_cluster_stmt = inc_cluster_stmt.where(Incident.service.in_(allowed_services))
+        anom_stmt = anom_stmt.where(AnomalyEvent.service.in_(allowed_services))
     if service:
         err_stmt = err_stmt.where(LogEvent.service == service)
         inc_total_stmt = inc_total_stmt.where(Incident.service == service)
@@ -77,7 +108,11 @@ def compute_overview(
         noise_reduction_pct = round(max(0.0, (1.0 - (error_clusters / all_error_events)) * 100.0), 1)
 
     anomalies_recent = db.scalar(anom_stmt) or 0
-    services_count = db.scalar(select(func.count(RegisteredService.id))) or 0
+    services_count = (
+        len(allowed_services)
+        if allowed_services is not None
+        else (db.scalar(select(func.count(RegisteredService.id))) or 0)
+    )
 
     return {
         "window_minutes": window_minutes,
@@ -103,7 +138,12 @@ def compute_overview(
 
 
 def compute_timeseries(
-    db: Session, *, window_minutes: int = 10, buckets: int = 24, service: str | None = None
+    db: Session,
+    *,
+    window_minutes: int = 10,
+    buckets: int = 24,
+    service: str | None = None,
+    allowed_services: set[str] | None = None,
 ) -> list[dict]:
     now = datetime.now(UTC)
     since = now - timedelta(minutes=window_minutes)
@@ -114,6 +154,10 @@ def compute_timeseries(
         .where(LogEvent.timestamp >= since)
         .order_by(LogEvent.timestamp.asc())
     )
+    if allowed_services is not None:
+        if not allowed_services:
+            return []
+        stmt = stmt.where(LogEvent.service.in_(allowed_services))
     if service:
         stmt = stmt.where(LogEvent.service == service)
     rows = db.execute(stmt).all()
@@ -149,7 +193,12 @@ def compute_timeseries(
 
 
 def compute_endpoint_stats(
-    db: Session, *, window_minutes: int = 15, limit: int = 12, service: str | None = None
+    db: Session,
+    *,
+    window_minutes: int = 15,
+    limit: int = 12,
+    service: str | None = None,
+    allowed_services: set[str] | None = None,
 ) -> list[dict]:
     since = datetime.now(UTC) - timedelta(minutes=window_minutes)
     stmt = select(
@@ -160,6 +209,10 @@ def compute_endpoint_stats(
         LogEvent.status_code,
         LogEvent.level,
     ).where(LogEvent.timestamp >= since)
+    if allowed_services is not None:
+        if not allowed_services:
+            return []
+        stmt = stmt.where(LogEvent.service.in_(allowed_services))
     if service:
         stmt = stmt.where(LogEvent.service == service)
     rows = db.execute(stmt).all()

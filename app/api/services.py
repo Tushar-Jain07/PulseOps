@@ -23,9 +23,10 @@ router = APIRouter(prefix="/api/v1/services", tags=["services"])
 def get_services(
     stale_after_seconds: int = Query(default=300, ge=30, le=86400),
     db: Session = Depends(get_db),
-    _principal: Principal = Depends(require_access("viewer")),
+    principal: Principal = Depends(require_access("viewer")),
 ) -> list[dict]:
-    return list_services_with_stats(db, stale_after_seconds=stale_after_seconds)
+    allowed = principal.allowed_apps if principal.is_tenant_restricted else None
+    return list_services_with_stats(db, stale_after_seconds=stale_after_seconds, allowed_apps=allowed)
 
 
 @router.post("/register", response_model=ServiceOut, status_code=status.HTTP_201_CREATED)

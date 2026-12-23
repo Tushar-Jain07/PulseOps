@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Incident, LogEvent
+from app.models import Incident, LogEvent, RegisteredService
 from app.rca import EvidenceLog, generate_grounded_rca
 from app.schemas import IncidentOut, RCAReportOut
 from app.security import Principal, record_audit_event, require_access
@@ -49,15 +49,33 @@ def _serialize_incident(inc: Incident) -> IncidentOut:
     )
 
 
+def _tenant_services(db: Session, principal: Principal) -> set[str] | None:
+    if not principal.is_tenant_restricted:
+        return None
+    return set(
+        db.scalars(
+            select(RegisteredService.name).where(RegisteredService.app_name.in_(principal.allowed_apps))
+        ).all()
+    )
+
+
 @router.get("", response_model=list[IncidentOut])
 def list_incidents(
     status_filter: str | None = Query(default=None, alias="status"),
     service: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-    _principal: Principal = Depends(require_access("viewer")),
+    principal: Principal = Depends(require_access("viewer")),
 ) -> list[IncidentOut]:
+    allowed_svcs = _tenant_services(db, principal)
+    if allowed_svcs is not None:
+        if service and service not in allowed_svcs:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to service.")
+        if not allowed_svcs:
+            return []
     stmt = select(Incident).order_by(Incident.last_seen.desc(), Incident.occurrence_count.desc())
+    if allowed_svcs is not None:
+        stmt = stmt.where(Incident.service.in_(allowed_svcs))
     if status_filter:
         stmt = stmt.where(Incident.status == status_filter)
     if service:
@@ -70,11 +88,14 @@ def list_incidents(
 def get_incident(
     incident_id: int,
     db: Session = Depends(get_db),
-    _principal: Principal = Depends(require_access("viewer")),
+    principal: Principal = Depends(require_access("viewer")),
 ) -> IncidentOut:
     inc = db.get(Incident, incident_id)
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found.")
+    allowed_svcs = _tenant_services(db, principal)
+    if allowed_svcs is not None and inc.service not in allowed_svcs:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to incident.")
     return _serialize_incident(inc)
 
 
@@ -131,11 +152,14 @@ async def get_incident_rca(
     request: Request,
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
-    _principal: Principal = Depends(require_access("viewer")),
+    principal: Principal = Depends(require_access("viewer")),
 ) -> RCAReportOut:
     inc = db.get(Incident, incident_id)
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found.")
+    allowed_svcs = _tenant_services(db, principal)
+    if allowed_svcs is not None and inc.service not in allowed_svcs:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to incident.")
 
     ev_rows = db.scalars(
         select(LogEvent)

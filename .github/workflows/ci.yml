@@ -22,10 +22,62 @@ jobs:
           pip install -r requirements.txt ruff
 
       - name: Lint with Ruff
-        run: ruff check app tests scripts
+        run: ruff check app tests scripts pulseops_sdk examples migrations
 
-      - name: Run unit & API integration tests
+      - name: Run unit, API, chaos & hardening tests (SQLite)
         run: python -m pytest -v
 
       - name: Run evaluation harness
         run: python scripts/evaluate.py
+
+  integration-postgres-redis:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pulseops
+          POSTGRES_PASSWORD: pulseops
+          POSTGRES_DB: pulseops_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pulseops -d pulseops_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg2://pulseops:pulseops@127.0.0.1:5432/pulseops_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      INTEGRATION_DATABASE_URL: postgresql+psycopg2://pulseops:pulseops@127.0.0.1:5432/pulseops_test
+      INTEGRATION_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies + Postgres driver
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt psycopg2-binary
+
+      - name: Verify Alembic migrations on PostgreSQL 16
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+
+      - name: Run PostgreSQL + Redis end-to-end integration tests
+        run: python -m pytest tests/test_integration_pg_redis.py -v

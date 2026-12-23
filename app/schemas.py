@@ -287,6 +287,7 @@ class AuthStatusOut(BaseModel):
     authenticated: bool
     username: str
     role: str
+    allowed_apps: list[str] = Field(default_factory=list)
     require_ingest_api_key: bool
     webhook_require_https: bool
     cors_origins: list[str]
@@ -296,15 +297,23 @@ class UserCreateIn(BaseModel):
     username: str = Field(..., min_length=2, max_length=64)
     password: str = Field(..., min_length=8, max_length=256)
     role: Literal["admin", "viewer"] = "viewer"
+    allowed_apps: list[str] = Field(default_factory=list)
 
 
 class UserOut(BaseModel):
     id: int
     username: str
     role: str
+    allowed_apps: list[str] = Field(default_factory=list)
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None = None
+
+
+class SecretRotationOut(BaseModel):
+    rotated_count: int
+    skipped_count: int
+    active_key_slots: int
 
 
 class WebhookConfigIn(BaseModel):

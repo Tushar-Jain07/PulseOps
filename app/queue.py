@@ -1,8 +1,9 @@
-"""Async ingestion queue abstraction: Redis list backend with in-process fallback."""
+"""Async ingestion queue with Redis primary backend, mid-runtime failover & auto-reconnect."""
 
 import asyncio
 import json
 import logging
+import time
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -28,7 +29,7 @@ class IngestionQueue(ABC):
 
 
 class AsyncMemoryQueue(IngestionQueue):
-    """Zero-dependency high-throughput asyncio.Queue for local dev and tests."""
+    """Zero-dependency high-throughput asyncio.Queue for local dev, tests & failover buffer."""
 
     backend_name = "memory"
 
@@ -38,7 +39,6 @@ class AsyncMemoryQueue(IngestionQueue):
     async def enqueue_many(self, events: list[dict[str, Any]]) -> int:
         for ev in events:
             if self._queue.full():
-                # Backpressure protection: drop oldest item instead of stalling API
                 try:
                     self._queue.get_nowait()
                     self._queue.task_done()
@@ -70,7 +70,7 @@ class AsyncMemoryQueue(IngestionQueue):
 
 
 class RedisListQueue(IngestionQueue):
-    """Redis-backed queue using RPUSH / LPOP pipeline for distributed deployments."""
+    """Redis-backed queue using RPUSH / BLPOP + LPOP pipeline for distributed deployments."""
 
     backend_name = "redis"
 
@@ -84,7 +84,7 @@ class RedisListQueue(IngestionQueue):
         try:
             return bool(await self._client.ping())
         except Exception as exc:
-            logger.warning("Redis ping failed (%s); falling back to memory queue.", exc)
+            logger.warning("Redis ping failed (%s).", exc)
             return False
 
     async def enqueue_many(self, events: list[dict[str, Any]]) -> int:
@@ -118,16 +118,99 @@ class RedisListQueue(IngestionQueue):
         return int(await self._client.llen(self._key))
 
 
+class ResilientIngestionQueue(IngestionQueue):
+    """Wraps Redis primary queue with mid-runtime failover to memory + automatic recovery."""
+
+    def __init__(
+        self,
+        primary: RedisListQueue,
+        fallback: AsyncMemoryQueue,
+        *,
+        reconnect_interval_s: float = 5.0,
+    ) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._reconnect_interval_s = reconnect_interval_s
+        self._degraded = False
+        self._last_probe = 0.0
+        self.failover_events = 0
+        self.recoveries = 0
+
+    @property
+    def backend_name(self) -> str:  # type: ignore[override]
+        return "redis-degraded(memory)" if self._degraded else "redis"
+
+    async def _try_recover(self) -> bool:
+        now = time.monotonic()
+        if (now - self._last_probe) < self._reconnect_interval_s:
+            return False
+        self._last_probe = now
+        if not await self._primary.ping():
+            return False
+
+        # Flush buffered fallback items back into Redis so ordering & durability resume
+        buffered = await self._fallback.dequeue_batch(max_items=10000, timeout_s=0.01)
+        if buffered:
+            try:
+                await self._primary.enqueue_many(buffered)
+            except Exception as exc:
+                logger.warning("Redis recovery flush failed (%s); keeping memory buffer.", exc)
+                await self._fallback.enqueue_many(buffered)
+                return False
+
+        self._degraded = False
+        self.recoveries += 1
+        logger.info("Redis recovered; resumed primary queue (replayed %d buffered events).", len(buffered))
+        return True
+
+    async def enqueue_many(self, events: list[dict[str, Any]]) -> int:
+        if self._degraded:
+            await self._try_recover()
+        if not self._degraded:
+            try:
+                return await self._primary.enqueue_many(events)
+            except Exception as exc:
+                self._degraded = True
+                self._last_probe = time.monotonic()
+                self.failover_events += 1
+                logger.warning("Redis enqueue failed mid-runtime (%s); failing over to memory buffer.", exc)
+        return await self._fallback.enqueue_many(events)
+
+    async def dequeue_batch(self, max_items: int, timeout_s: float) -> list[dict[str, Any]]:
+        if self._degraded:
+            await self._try_recover()
+        if not self._degraded:
+            try:
+                return await self._primary.dequeue_batch(max_items, timeout_s)
+            except Exception as exc:
+                self._degraded = True
+                self._last_probe = time.monotonic()
+                self.failover_events += 1
+                logger.warning("Redis dequeue failed mid-runtime (%s); draining memory buffer.", exc)
+        return await self._fallback.dequeue_batch(max_items, timeout_s)
+
+    async def depth(self) -> int:
+        mem_depth = await self._fallback.depth()
+        if self._degraded:
+            return mem_depth
+        try:
+            return await self._primary.depth() + mem_depth
+        except Exception:
+            self._degraded = True
+            self._last_probe = time.monotonic()
+            return mem_depth
+
+
 async def create_ingestion_queue(
     redis_url: str, redis_key: str, max_size: int
 ) -> IngestionQueue:
-    """Create a Redis queue when configured and reachable, else fallback to memory."""
+    """Create a resilient Redis queue when configured and reachable, else AsyncMemoryQueue."""
     if redis_url:
         try:
             rq = RedisListQueue(redis_url=redis_url, key=redis_key)
             if await rq.ping():
-                logger.info("Using Redis ingestion queue (%s)", redis_url)
-                return rq
+                logger.info("Using ResilientIngestionQueue backed by Redis (%s)", redis_url)
+                return ResilientIngestionQueue(primary=rq, fallback=AsyncMemoryQueue(max_size=max_size))
         except Exception as exc:
             logger.warning("Redis queue unavailable (%s); using AsyncMemoryQueue.", exc)
     logger.info("Using in-process AsyncMemoryQueue (max_size=%d)", max_size)

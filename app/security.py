@@ -26,36 +26,59 @@ def _session_secret(settings: Settings) -> bytes:
     return (settings.session_secret or _EPHEMERAL_SECRET).encode("utf-8")
 
 
-# --- Fernet symmetric encryption at rest for outbound webhook signing secrets ---
-def _get_fernet(settings: Settings | None = None):
-    from cryptography.fernet import Fernet
-
+# --- MultiFernet symmetric encryption at rest with zero-downtime key rotation ---
+def _parse_encryption_keys(settings: Settings | None = None) -> list[str]:
     raw = ""
     if settings is not None:
         raw = settings.encryption_key or settings.session_secret
-    seed = (raw or _EPHEMERAL_SECRET).encode("utf-8")
-    key = base64.urlsafe_b64encode(hashlib.sha256(seed).digest())
-    return Fernet(key)
+    parts = [p.strip() for p in (raw or "").split(",") if p.strip()]
+    return parts if parts else [_EPHEMERAL_SECRET]
+
+
+def get_encryption_key_count(settings: Settings | None = None) -> int:
+    return len(_parse_encryption_keys(settings))
+
+
+def _get_multi_fernet(settings: Settings | None = None):
+    from cryptography.fernet import Fernet, MultiFernet
+
+    fernets = []
+    for seed in _parse_encryption_keys(settings):
+        key = base64.urlsafe_b64encode(hashlib.sha256(seed.encode("utf-8")).digest())
+        fernets.append(Fernet(key))
+    return MultiFernet(fernets)
 
 
 def encrypt_secret(plaintext: str, settings: Settings | None = None) -> str:
-    """Encrypt a secret for DB storage using Fernet (prefixed with 'enc:')."""
+    """Encrypt a secret for DB storage using MultiFernet primary key ('enc:<token>')."""
     if not plaintext:
         return ""
     if plaintext.startswith("enc:"):
         return plaintext
-    token = _get_fernet(settings).encrypt(plaintext.encode("utf-8")).decode("ascii")
+    token = _get_multi_fernet(settings).encrypt(plaintext.encode("utf-8")).decode("ascii")
     return f"enc:{token}"
 
 
 def decrypt_secret(stored: str, settings: Settings | None = None) -> str:
-    """Decrypt a Fernet-encrypted secret in memory; passes through legacy plaintext safely."""
+    """Decrypt using any configured MultiFernet key; passes through legacy plaintext safely."""
     if not stored:
         return ""
     if not stored.startswith("enc:"):
         return stored
     token = stored[4:].encode("ascii")
-    return _get_fernet(settings).decrypt(token).decode("utf-8")
+    return _get_multi_fernet(settings).decrypt(token).decode("utf-8")
+
+
+def rotate_encrypted_secret(stored: str, settings: Settings | None = None) -> str:
+    """Re-encrypt a stored secret under the current primary key (first entry in ENCRYPTION_KEY)."""
+    if not stored:
+        return ""
+    mf = _get_multi_fernet(settings)
+    if stored.startswith("enc:"):
+        new_tok = mf.rotate(stored[4:].encode("ascii")).decode("ascii")
+    else:
+        new_tok = mf.encrypt(stored.encode("utf-8")).decode("ascii")
+    return f"enc:{new_tok}"
 
 
 # --- Password hashing (stdlib scrypt — zero extra dependencies) ---
@@ -118,9 +141,16 @@ def parse_allowed_services(raw_json: str) -> set[str]:
 
 
 # --- Signed HMAC session tokens ---
-def create_session_token(username: str, role: str, settings: Settings) -> tuple[str, str]:
+def create_session_token(
+    username: str,
+    role: str,
+    settings: Settings,
+    allowed_apps: list[str] | None = None,
+) -> tuple[str, str]:
     exp_dt = datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours)
-    payload = {"sub": username, "role": role, "exp": int(exp_dt.timestamp())}
+    payload: dict = {"sub": username, "role": role, "exp": int(exp_dt.timestamp())}
+    if allowed_apps:
+        payload["apps"] = sorted({a.strip() for a in allowed_apps if a.strip()})
     body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(_session_secret(settings), body.encode(), hashlib.sha256).digest()
     sig_b64 = base64.urlsafe_b64encode(sig).decode().rstrip("=")
@@ -209,10 +239,15 @@ class Principal:
     api_key_id: int | None = None
     app_name: str = ""
     allowed_services: set[str] = field(default_factory=set)
+    allowed_apps: set[str] = field(default_factory=set)
 
     def can_access(self, min_role: str) -> bool:
         rank = {"service": 0, "viewer": 1, "admin": 2}
         return rank.get(self.role, 0) >= rank.get(min_role, 99)
+
+    @property
+    def is_tenant_restricted(self) -> bool:
+        return self.role != "admin" and bool(self.allowed_apps)
 
 
 def _extract_bearer(request: Request) -> str:
@@ -232,11 +267,13 @@ def get_optional_principal(request: Request, db: Session = Depends(get_db)) -> P
         payload = verify_session_token(token, settings)
         if payload:
             role = str(payload.get("role", "viewer"))
+            apps = {str(a) for a in payload.get("apps", []) if str(a).strip()}
             return Principal(
                 username=str(payload.get("sub", "user")),
                 role=role,
                 auth_method="session",
                 scopes={"read", "admin"} if role == "admin" else {"read"},
+                allowed_apps=apps,
             )
 
     # 2. Check X-API-Key header against DB-managed keys
@@ -253,6 +290,7 @@ def get_optional_principal(request: Request, db: Session = Depends(get_db)) -> P
         if ak is not None:
             scopes = parse_scopes(ak.scopes)
             role = "admin" if "admin" in scopes else ("viewer" if "read" in scopes else "service")
+            apps = {ak.app_name} if (role != "admin" and ak.app_name) else set()
             return Principal(
                 username=f"key:{ak.name}",
                 role=role,
@@ -261,6 +299,7 @@ def get_optional_principal(request: Request, db: Session = Depends(get_db)) -> P
                 api_key_id=ak.id,
                 app_name=ak.app_name,
                 allowed_services=parse_allowed_services(ak.allowed_services_json),
+                allowed_apps=apps,
             )
     return None
 

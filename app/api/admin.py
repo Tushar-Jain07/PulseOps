@@ -1,6 +1,7 @@
 """Deployment security, auth/RBAC, data retention, secure webhooks, and audit log APIs."""
 
 import hmac
+import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -18,6 +19,7 @@ from app.schemas import (
     RetentionPolicyIn,
     RetentionPolicyOut,
     RetentionPruneResultOut,
+    SecretRotationOut,
     UserCreateIn,
     UserOut,
     WebhookConfigIn,
@@ -27,15 +29,37 @@ from app.security import (
     Principal,
     create_session_token,
     encrypt_secret,
+    get_encryption_key_count,
     get_optional_principal,
     hash_password,
     record_audit_event,
     require_access,
+    rotate_encrypted_secret,
     validate_webhook_url,
     verify_password,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["security-and-admin"])
+
+
+def _parse_apps(raw_json: str) -> list[str]:
+    try:
+        items = json.loads(raw_json or "[]")
+        return sorted({str(a).strip() for a in items if str(a).strip()})
+    except json.JSONDecodeError:
+        return []
+
+
+def _serialize_user(user: UserAccount) -> UserOut:
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        role=user.role,
+        allowed_apps=_parse_apps(user.allowed_apps_json),
+        is_active=user.is_active,
+        created_at=user.created_at,
+        last_login_at=user.last_login_at,
+    )
 
 
 # --- Authentication & Session Management ---
@@ -48,6 +72,7 @@ def auth_status(request: Request, db: Session = Depends(get_db)) -> AuthStatusOu
         authenticated=(principal is not None) or (not settings.auth_enabled),
         username=principal.username if principal else ("demo-admin" if not settings.auth_enabled else ""),
         role=principal.role if principal else ("admin" if not settings.auth_enabled else "anonymous"),
+        allowed_apps=sorted(principal.allowed_apps) if principal else [],
         require_ingest_api_key=settings.require_ingest_api_key or bool(settings.ingest_api_key),
         webhook_require_https=settings.webhook_require_https,
         cors_origins=settings.parsed_cors_origins,
@@ -63,10 +88,12 @@ def login(
 ) -> LoginOut:
     settings = request.app.state.settings
     role: str | None = None
+    allowed_apps: list[str] = []
     user = db.scalar(select(UserAccount).where(UserAccount.username == payload.username))
 
     if user is not None and user.is_active and verify_password(payload.password, user.password_hash):
         role = user.role
+        allowed_apps = _parse_apps(user.allowed_apps_json)
         user.last_login_at = datetime.now(UTC)
     elif (
         settings.admin_password
@@ -89,7 +116,9 @@ def login(
             detail="Invalid username or password.",
         )
 
-    token, exp_iso = create_session_token(payload.username, role, settings)
+    token, exp_iso = create_session_token(
+        payload.username, role, settings, allowed_apps=allowed_apps
+    )
     response.set_cookie(
         key="pulseops_session",
         value=token,
@@ -126,8 +155,9 @@ def logout(response: Response) -> dict:
 def list_users(
     db: Session = Depends(get_db),
     _principal: Principal = Depends(require_access("admin")),
-) -> list[UserAccount]:
-    return list(db.scalars(select(UserAccount).order_by(UserAccount.created_at.desc())).all())
+) -> list[UserOut]:
+    rows = db.scalars(select(UserAccount).order_by(UserAccount.created_at.desc())).all()
+    return [_serialize_user(u) for u in rows]
 
 
 @router.post("/admin/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -136,13 +166,15 @@ def create_user(
     request: Request,
     db: Session = Depends(get_db),
     principal: Principal = Depends(require_access("admin")),
-) -> UserAccount:
+) -> UserOut:
     if db.scalar(select(UserAccount).where(UserAccount.username == payload.username)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists.")
+    apps = sorted({a.strip() for a in payload.allowed_apps if a.strip()})
     user = UserAccount(
         username=payload.username,
         password_hash=hash_password(payload.password),
         role=payload.role,
+        allowed_apps_json=json.dumps(apps),
         is_active=True,
     )
     db.add(user)
@@ -151,12 +183,46 @@ def create_user(
         actor=principal.username,
         action="user.create",
         resource=f"user:{payload.username}",
-        detail=f"role={payload.role}",
+        detail=f"role={payload.role} apps={apps or 'all'}",
         ip_address=request.client.host if request.client else "",
     )
     db.commit()
     db.refresh(user)
-    return user
+    return _serialize_user(user)
+
+
+@router.post("/admin/security/rotate-secrets", response_model=SecretRotationOut)
+def rotate_webhook_secrets(
+    request: Request,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(require_access("admin")),
+) -> SecretRotationOut:
+    """Re-encrypt all stored webhook signing secrets with the current primary MultiFernet key."""
+    settings = request.app.state.settings
+    hooks = list(db.scalars(select(WebhookConfig)).all())
+    rotated = 0
+    skipped = 0
+    for wh in hooks:
+        if not wh.signing_secret:
+            skipped += 1
+            continue
+        wh.signing_secret = rotate_encrypted_secret(wh.signing_secret, settings)
+        wh.updated_at = datetime.now(UTC)
+        rotated += 1
+    record_audit_event(
+        db,
+        actor=principal.username,
+        action="security.rotate_secrets",
+        resource="webhook_configs",
+        detail=f"rotated={rotated} skipped={skipped}",
+        ip_address=request.client.host if request.client else "",
+    )
+    db.commit()
+    return SecretRotationOut(
+        rotated_count=rotated,
+        skipped_count=skipped,
+        active_key_slots=get_encryption_key_count(settings),
+    )
 
 
 # --- Data Retention Management ---

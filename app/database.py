@@ -76,18 +76,21 @@ def _ensure_sqlite_columns(eng: Engine) -> None:
     if not eng.url.drivername.startswith("sqlite"):
         return
     inspector = inspect(eng)
-    if "log_events" not in inspector.get_table_names():
-        return
-    existing = {c["name"] for c in inspector.get_columns("log_events")}
-    additions = [
-        ("app_name", "VARCHAR(80) DEFAULT ''"),
-        ("environment", "VARCHAR(32) DEFAULT 'default'"),
-        ("api_key_id", "INTEGER"),
-    ]
+    tables = set(inspector.get_table_names())
     with eng.begin() as conn:
-        for col_name, col_ddl in additions:
-            if col_name not in existing:
-                conn.execute(text(f"ALTER TABLE log_events ADD COLUMN {col_name} {col_ddl}"))
+        if "log_events" in tables:
+            existing = {c["name"] for c in inspector.get_columns("log_events")}
+            for col_name, col_ddl in [
+                ("app_name", "VARCHAR(80) DEFAULT ''"),
+                ("environment", "VARCHAR(32) DEFAULT 'default'"),
+                ("api_key_id", "INTEGER"),
+            ]:
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE log_events ADD COLUMN {col_name} {col_ddl}"))
+        if "users" in tables:
+            user_cols = {c["name"] for c in inspector.get_columns("users")}
+            if "allowed_apps_json" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN allowed_apps_json TEXT DEFAULT '[]'"))
 
 
 def init_db() -> None:
