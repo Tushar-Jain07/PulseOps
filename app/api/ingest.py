@@ -1,10 +1,10 @@
 """High-throughput multi-service async ingestion with per-app API key auth & rate limiting."""
 
-from collections import deque
-from datetime import datetime, timezone
 import hmac
 import time
 import uuid
+from collections import deque
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -70,7 +70,7 @@ def _authenticate_ingest(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail=f"API key is not authorized to send telemetry for service '{ev.service}'.",
                     )
-        ak.last_used_at = datetime.now(timezone.utc)
+        ak.last_used_at = datetime.now(UTC)
         ak.requests_count += len(events)
         db.commit()
         bucket = f"app:{ak.app_name}" if ak.app_name else f"key:{ak.id}"

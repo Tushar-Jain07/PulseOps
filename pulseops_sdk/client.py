@@ -1,18 +1,19 @@
 """Thread-safe, batched PulseOps telemetry client with auto service registration."""
 
 import atexit
-from collections import deque
-from datetime import datetime, timezone
 import functools
 import json
 import logging
 import threading
 import time
 import traceback
-from typing import Any, Callable
+import uuid
+from collections import deque
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 from urllib import error as urllib_error
 from urllib import request as urllib_request
-import uuid
 
 __version__ = "1.0.0"
 logger = logging.getLogger("pulseops_sdk")
@@ -147,7 +148,7 @@ class PulseOpsClient:
         meta.setdefault("sdk_version", __version__)
         meta.setdefault("service_version", self.version)
         event = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "service": self.service,
             "app_name": self.app_name,
             "environment": self.environment,

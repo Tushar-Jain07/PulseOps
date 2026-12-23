@@ -1,9 +1,10 @@
 """Tests for v2 features: API keys, multi-service auto-registration, retention, RBAC, webhooks & SDK."""
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -12,7 +13,6 @@ from app.main import create_app
 from app.models import LogEvent
 from app.security import sign_webhook_payload, validate_webhook_url
 from pulseops_sdk import PulseOpsClient
-import pytest
 
 
 def _wait_processed(client, min_total: int, timeout_s: float = 4.0) -> dict:
@@ -111,7 +111,7 @@ def test_api_key_lifecycle_scoping_and_auto_service_registration(client):
 
 def test_data_retention_policy_and_pruning(client):
     # Insert 2 expired logs (45 days old) and 1 fresh log directly
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with session_scope() as db:
         db.add(
             LogEvent(

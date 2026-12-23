@@ -1,7 +1,7 @@
 """Deployment security, auth/RBAC, data retention, secure webhooks, and audit log APIs."""
 
-from datetime import datetime, timezone
 import hmac
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
@@ -67,7 +67,7 @@ def login(
 
     if user is not None and user.is_active and verify_password(payload.password, user.password_hash):
         role = user.role
-        user.last_login_at = datetime.now(timezone.utc)
+        user.last_login_at = datetime.now(UTC)
     elif (
         settings.admin_password
         and hmac.compare_digest(payload.username, settings.admin_username)
@@ -195,7 +195,7 @@ def update_retention_policy(
     policy.max_events = payload.max_events
     policy.cleanup_interval_minutes = payload.cleanup_interval_minutes
     policy.prune_resolved_incidents_days = payload.prune_resolved_incidents_days
-    policy.updated_at = datetime.now(timezone.utc)
+    policy.updated_at = datetime.now(UTC)
     record_audit_event(
         db,
         actor=principal.username,
@@ -269,7 +269,7 @@ def upsert_webhook(
             allowed_hosts=settings.parsed_webhook_hosts,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     existing = db.scalar(select(WebhookConfig).where(WebhookConfig.name == payload.name))
     encrypted_secret = encrypt_secret(payload.signing_secret, settings) if payload.signing_secret else ""
@@ -281,7 +281,7 @@ def upsert_webhook(
             signing_secret=encrypted_secret,
             min_severity=payload.min_severity,
             is_active=payload.is_active,
-            updated_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(UTC),
         )
         db.add(wh)
         db.flush()
@@ -292,7 +292,7 @@ def upsert_webhook(
             existing.signing_secret = encrypted_secret
         existing.min_severity = payload.min_severity
         existing.is_active = payload.is_active
-        existing.updated_at = datetime.now(timezone.utc)
+        existing.updated_at = datetime.now(UTC)
         wh = existing
 
     record_audit_event(

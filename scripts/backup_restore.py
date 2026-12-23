@@ -11,9 +11,9 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import sqlite3
 import sys
+from pathlib import Path
 
 
 def verify_sqlite(db_path: Path) -> bool:

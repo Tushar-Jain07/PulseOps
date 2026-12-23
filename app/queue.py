@@ -53,7 +53,7 @@ class AsyncMemoryQueue(IngestionQueue):
             first = await asyncio.wait_for(self._queue.get(), timeout=timeout_s)
             batch.append(first)
             self._queue.task_done()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return batch
 
         while len(batch) < max_items:

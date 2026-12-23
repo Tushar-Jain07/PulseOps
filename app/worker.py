@@ -1,10 +1,10 @@
 """Background async worker: drains queue, registers services, clusters errors, prunes old data."""
 
 import asyncio
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -26,14 +26,14 @@ logger = logging.getLogger("pulseops.worker")
 
 def _parse_ts(raw: Any) -> datetime:
     if isinstance(raw, datetime):
-        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
     if isinstance(raw, str):
         try:
             dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
         except ValueError:
             pass
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _severity_for_error(status_code: int, count: int) -> str:
@@ -142,7 +142,7 @@ async def process_event_batch(
                     incident.last_seen = max(
                         incident.last_seen
                         if incident.last_seen.tzinfo
-                        else incident.last_seen.replace(tzinfo=timezone.utc),
+                        else incident.last_seen.replace(tzinfo=UTC),
                         ts,
                     )
                     if incident.status == "resolved":
@@ -213,7 +213,7 @@ async def process_event_batch(
                 EvidenceLog(
                     id=r.id,
                     timestamp=(
-                        r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=timezone.utc)
+                        r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=UTC)
                     ).isoformat(),
                     service=r.service,
                     endpoint=r.endpoint,
@@ -279,7 +279,7 @@ async def _run_anomaly_detection(db: Session, settings: Settings) -> tuple[int, 
     recent_samples: list[MetricSample] = []
     baseline_samples: list[MetricSample] = []
     for ts, svc, lat, code, lvl in rows:
-        ts_utc = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+        ts_utc = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
         sample = MetricSample(
             timestamp=ts_utc,
             service=svc,
@@ -347,7 +347,7 @@ async def _run_anomaly_detection(db: Session, settings: Settings) -> tuple[int, 
         if recent_ev is not None:
             det = recent_ev.detected_at
             if det.tzinfo is None:
-                det = det.replace(tzinfo=timezone.utc)
+                det = det.replace(tzinfo=UTC)
             if (now - det).total_seconds() < 30:
                 should_record = False
 
@@ -377,7 +377,7 @@ async def _run_anomaly_detection(db: Session, settings: Settings) -> tuple[int, 
                 EvidenceLog(
                     id=r.id,
                     timestamp=(
-                        r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=timezone.utc)
+                        r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=UTC)
                     ).isoformat(),
                     service=r.service,
                     endpoint=r.endpoint,
@@ -457,8 +457,8 @@ class IngestionWorker:
                 if policy.last_pruned_at is not None:
                     last = policy.last_pruned_at
                     if last.tzinfo is None:
-                        last = last.replace(tzinfo=timezone.utc)
-                    if (datetime.now(timezone.utc) - last).total_seconds() < interval_s:
+                        last = last.replace(tzinfo=UTC)
+                    if (datetime.now(UTC) - last).total_seconds() < interval_s:
                         return
                 prune_expired_data(db, self.settings)
         except Exception as exc:

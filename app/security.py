@@ -1,14 +1,14 @@
 """Deployment security: scrypt passwords, HMAC tokens, API keys, RBAC, SSRF guard & audit log."""
 
 import base64
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import ipaddress
 import json
 import secrets
 import socket
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from fastapi import Depends, HTTPException, Request, status
@@ -99,8 +99,8 @@ def lookup_api_key(db: Session, raw_key: str) -> ApiKey | None:
     if key is None or not key.is_active or key.revoked_at is not None:
         return None
     if key.expires_at is not None:
-        exp = key.expires_at if key.expires_at.tzinfo else key.expires_at.replace(tzinfo=timezone.utc)
-        if exp <= datetime.now(timezone.utc):
+        exp = key.expires_at if key.expires_at.tzinfo else key.expires_at.replace(tzinfo=UTC)
+        if exp <= datetime.now(UTC):
             return None
     return key
 
@@ -119,7 +119,7 @@ def parse_allowed_services(raw_json: str) -> set[str]:
 
 # --- Signed HMAC session tokens ---
 def create_session_token(username: str, role: str, settings: Settings) -> tuple[str, str]:
-    exp_dt = datetime.now(timezone.utc) + timedelta(hours=settings.session_ttl_hours)
+    exp_dt = datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours)
     payload = {"sub": username, "role": role, "exp": int(exp_dt.timestamp())}
     body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(_session_secret(settings), body.encode(), hashlib.sha256).digest()
@@ -136,7 +136,7 @@ def verify_session_token(token: str, settings: Settings) -> dict | None:
             return None
         padded = body + "=" * (-len(body) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded).decode())
-        if int(payload.get("exp", 0)) <= int(datetime.now(timezone.utc).timestamp()):
+        if int(payload.get("exp", 0)) <= int(datetime.now(UTC).timestamp()):
             return None
         return payload
     except Exception:
@@ -328,6 +328,6 @@ def record_audit_event(
             resource=resource[:120],
             detail=detail[:1000],
             ip_address=ip_address[:64],
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
     )

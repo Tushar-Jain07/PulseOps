@@ -1,11 +1,11 @@
 """Built-in microservices traffic simulator with live outage injection controls."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 import logging
 import random
-from typing import Any
 import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 
@@ -55,7 +55,7 @@ def _build_event(
     outage_type: str = "healthy",
     timestamp: datetime | None = None,
 ) -> dict[str, Any]:
-    ts = timestamp or datetime.now(timezone.utc)
+    ts = timestamp or datetime.now(UTC)
     if service not in SERVICE_CATALOG:
         service = random.choice(list(SERVICE_CATALOG.keys()))
     method, ep_template, base_ms = random.choice(SERVICE_CATALOG[service])
@@ -177,7 +177,7 @@ class TrafficSimulator:
         return self._task is not None and not self._task.done()
 
     def active_outages(self) -> list[dict[str, Any]]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired = [k for k, v in self._active_outages.items() if v["expires_at"] <= now]
         for k in expired:
             del self._active_outages[k]
@@ -196,7 +196,7 @@ class TrafficSimulator:
         target_svc = service or OUTAGE_DEFAULTS.get(outage_type, "payments-api")
         if target_svc not in SERVICE_CATALOG:
             target_svc = OUTAGE_DEFAULTS.get(outage_type, "payments-api")
-        expires = datetime.now(timezone.utc) + timedelta(seconds=duration_seconds)
+        expires = datetime.now(UTC) + timedelta(seconds=duration_seconds)
         self._active_outages[target_svc] = {
             "outage_type": outage_type,
             "expires_at": expires,
@@ -227,7 +227,7 @@ class TrafficSimulator:
         if existing >= 60:
             return 0
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         seed_events: list[dict[str, Any]] = []
         services = list(SERVICE_CATALOG.keys())
         # 5 minutes of healthy baseline traffic

@@ -1,7 +1,7 @@
 """Per-application API key management endpoints (hashed storage, scopes, rotate, revoke)."""
 
-from datetime import datetime, timedelta, timezone
 import json
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -57,7 +57,7 @@ def create_api_key(
 ) -> ApiKeyCreatedOut:
     raw_key, prefix, key_hash = generate_api_key()
     expires_at = (
-        datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days)
+        datetime.now(UTC) + timedelta(days=payload.expires_in_days)
         if payload.expires_in_days
         else None
     )
@@ -97,7 +97,7 @@ def rotate_api_key(
     if old is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found.")
     old.is_active = False
-    old.revoked_at = datetime.now(timezone.utc)
+    old.revoked_at = datetime.now(UTC)
 
     raw_key, prefix, key_hash = generate_api_key()
     new_key = ApiKey(
@@ -136,7 +136,7 @@ def revoke_api_key(
     if ak is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found.")
     ak.is_active = False
-    ak.revoked_at = datetime.now(timezone.utc)
+    ak.revoked_at = datetime.now(UTC)
     record_audit_event(
         db,
         actor=principal.username,

@@ -1,7 +1,7 @@
 """Metrics aggregation with optional per-service filtering."""
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from sqlalchemy import func, select
@@ -11,7 +11,7 @@ from app.models import AnomalyEvent, Incident, LogEvent, RegisteredService
 
 
 def _ensure_utc(dt: datetime) -> datetime:
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _percentiles(values: list[float]) -> tuple[float, float, float]:
@@ -36,7 +36,7 @@ def compute_overview(
     simulator_running: bool = False,
     active_outages: list[dict] | None = None,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(minutes=window_minutes)
 
     stmt = select(LogEvent.latency_ms, LogEvent.status_code, LogEvent.level, LogEvent.timestamp).where(
@@ -105,7 +105,7 @@ def compute_overview(
 def compute_timeseries(
     db: Session, *, window_minutes: int = 10, buckets: int = 24, service: str | None = None
 ) -> list[dict]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(minutes=window_minutes)
     bucket_sec = max(5.0, (window_minutes * 60.0) / buckets)
 
@@ -151,7 +151,7 @@ def compute_timeseries(
 def compute_endpoint_stats(
     db: Session, *, window_minutes: int = 15, limit: int = 12, service: str | None = None
 ) -> list[dict]:
-    since = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
+    since = datetime.now(UTC) - timedelta(minutes=window_minutes)
     stmt = select(
         LogEvent.service,
         LogEvent.endpoint,

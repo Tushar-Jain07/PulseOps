@@ -1,7 +1,7 @@
 """Configurable telemetry data retention and automated background pruning."""
 
-from datetime import datetime, timedelta, timezone
 import logging
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ def get_or_create_policy(db: Session, settings: Settings) -> RetentionPolicy:
             max_events=settings.retention_max_events,
             cleanup_interval_minutes=settings.retention_cleanup_interval_minutes,
             prune_resolved_incidents_days=settings.prune_resolved_incidents_days,
-            updated_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(UTC),
         )
         db.add(policy)
         db.flush()
@@ -30,7 +30,7 @@ def get_or_create_policy(db: Session, settings: Settings) -> RetentionPolicy:
 
 def prune_expired_data(db: Session, settings: Settings) -> dict:
     """Apply configured age-based and row-cap retention policies across telemetry tables."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     policy = get_or_create_policy(db, settings)
 
     log_cutoff = now - timedelta(days=policy.retention_days)

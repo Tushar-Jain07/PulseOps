@@ -1,8 +1,8 @@
 """Hybrid anomaly detection: rolling z-score + hard threshold + scikit-learn Isolation Forest."""
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from sklearn.ensemble import IsolationForest
@@ -200,7 +200,7 @@ def split_windows(
     now: datetime | None = None, window_seconds: int = 60
 ) -> tuple[datetime, datetime, datetime]:
     """Return (baseline_start, recent_start, now)."""
-    end = now or datetime.now(timezone.utc)
+    end = now or datetime.now(UTC)
     recent_start = end - timedelta(seconds=window_seconds)
     baseline_start = recent_start - timedelta(seconds=window_seconds * 4)
     return baseline_start, recent_start, end

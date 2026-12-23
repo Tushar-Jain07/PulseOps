@@ -1,13 +1,13 @@
 """Pydantic v2 request and response schemas."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class LogEventIn(BaseModel):
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     service: str = Field(..., min_length=1, max_length=80)
     app_name: str = Field(default="", max_length=80)
     environment: str = Field(default="default", max_length=32)

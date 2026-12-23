@@ -8,25 +8,25 @@ Measures real, reproducible resume metrics:
 """
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 import json
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.anomaly import MetricSample, detect_service_anomalies
-from app.clustering import build_error_fingerprint
-from app.config import Settings
-from app.database import configure_database, get_engine, init_db
-from app.queue import AsyncMemoryQueue
-from app.rca import EvidenceLog, generate_local_rca
-from app.simulator import _build_event
-from app.worker import process_event_batch
+from app.anomaly import MetricSample, detect_service_anomalies  # noqa: E402
+from app.clustering import build_error_fingerprint  # noqa: E402
+from app.config import Settings  # noqa: E402
+from app.database import configure_database, get_engine, init_db  # noqa: E402
+from app.queue import AsyncMemoryQueue  # noqa: E402
+from app.rca import EvidenceLog, generate_local_rca  # noqa: E402
+from app.simulator import _build_event  # noqa: E402
+from app.worker import process_event_batch  # noqa: E402
 
 
 def eval_clustering() -> dict:
@@ -59,7 +59,7 @@ def eval_clustering() -> dict:
 
 
 def eval_anomaly_detection() -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     scenarios = [
         ("healthy_baseline", False, 65.0, 200, "INFO"),
         ("healthy_minor_jitter", False, 82.0, 200, "INFO"),

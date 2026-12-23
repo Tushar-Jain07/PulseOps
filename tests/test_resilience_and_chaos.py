@@ -1,10 +1,10 @@
 """Resilience & chaos tests covering all 8 requested real-world production scenarios."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -260,7 +260,7 @@ def test_scenario_6_old_telemetry_auto_deleted_by_worker(tmp_path: Path):
     )
     app = create_app(settings_override=cfg)
     with TestClient(app) as tc:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with session_scope() as db:
             db.add(
                 LogEvent(

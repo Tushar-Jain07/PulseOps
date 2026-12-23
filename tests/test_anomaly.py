@@ -1,6 +1,6 @@
 """Tests for hybrid statistical + Isolation Forest anomaly detection."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.anomaly import MetricSample, detect_service_anomalies
 
@@ -8,7 +8,7 @@ from app.anomaly import MetricSample, detect_service_anomalies
 def _make_samples(
     service: str, count: int, latency_ms: float, status_code: int = 200, level: str = "INFO"
 ) -> list[MetricSample]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return [
         MetricSample(
             timestamp=now - timedelta(seconds=i),

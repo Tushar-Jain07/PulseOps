@@ -1,9 +1,9 @@
 """Alert dispatcher with DB webhook configs, SSRF guard, and HMAC-SHA256 signing."""
 
-from datetime import datetime, timezone
 import json
 import logging
 import time
+from datetime import UTC, datetime
 
 import httpx
 from sqlalchemy import select
@@ -21,10 +21,10 @@ _SEV_RANK = {"medium": 1, "high": 2, "critical": 3}
 def should_send_alert(incident: Incident, cooldown_seconds: int, now: datetime | None = None) -> bool:
     if incident.last_alerted_at is None:
         return True
-    ref = now or datetime.now(timezone.utc)
+    ref = now or datetime.now(UTC)
     last = incident.last_alerted_at
     if last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
+        last = last.replace(tzinfo=UTC)
     return (ref - last).total_seconds() >= cooldown_seconds
 
 
@@ -38,7 +38,7 @@ def _build_payload(channel: str, severity: str, title: str, message: str) -> dic
         "severity": severity,
         "title": title,
         "message": message,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -147,10 +147,10 @@ async def dispatch_alert(
         title=title[:220],
         message=message,
         delivery_status=delivery_status,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     db.add(record)
     if incident is not None:
-        incident.last_alerted_at = datetime.now(timezone.utc)
+        incident.last_alerted_at = datetime.now(UTC)
     db.flush()
     return record

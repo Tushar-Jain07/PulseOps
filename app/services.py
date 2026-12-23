@@ -1,7 +1,7 @@
 """Automatic service discovery, registration, and per-service health aggregation."""
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -11,7 +11,7 @@ from app.models import Incident, RegisteredService
 
 
 def _ensure_utc(dt: datetime) -> datetime:
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def upsert_service_stats(
@@ -30,7 +30,7 @@ def upsert_service_stats(
     metadata: dict[str, Any] | None = None,
     auto_registered: bool = True,
 ) -> RegisteredService:
-    ts = seen_at or datetime.now(timezone.utc)
+    ts = seen_at or datetime.now(UTC)
     svc = db.scalar(select(RegisteredService).where(RegisteredService.name == name))
     if svc is None:
         svc = RegisteredService(
@@ -79,7 +79,7 @@ def upsert_service_stats(
 
 
 def list_services_with_stats(db: Session, *, stale_after_seconds: int = 300) -> list[dict]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     services = list(db.scalars(select(RegisteredService).order_by(RegisteredService.last_seen.desc())).all())
     open_inc_counts = dict(
         db.execute(

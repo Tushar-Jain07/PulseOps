@@ -1,7 +1,7 @@
 """Clustered incident management and grounded root-cause analysis endpoints."""
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
@@ -112,7 +112,7 @@ def resolve_incident(
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found.")
     inc.status = "resolved"
-    inc.resolved_at = datetime.now(timezone.utc)
+    inc.resolved_at = datetime.now(UTC)
     record_audit_event(
         db,
         actor=principal.username,
@@ -155,7 +155,7 @@ async def get_incident_rca(
         EvidenceLog(
             id=r.id,
             timestamp=(
-                r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=timezone.utc)
+                r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=UTC)
             ).isoformat(),
             service=r.service,
             endpoint=r.endpoint,

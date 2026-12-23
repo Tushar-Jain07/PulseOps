@@ -5,11 +5,11 @@ When OPENAI_API_KEY is configured, it optionally asks an LLM to synthesize a tig
 narrative while strictly forbidding claims unsupported by cited log IDs.
 """
 
-from collections import Counter
-from dataclasses import dataclass
 import json
 import logging
 import re
+from collections import Counter
+from dataclasses import dataclass
 from typing import Any
 
 import httpx

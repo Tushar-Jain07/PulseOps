@@ -1,8 +1,8 @@
 """Tests for the 3 closed production gaps: Fernet secret encryption, app-level rate limit, Alembic."""
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
