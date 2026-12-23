@@ -1,0 +1,43 @@
+[project]
+name = "pulseops"
+version = "1.0.0"
+description = "Self-hosted API Observability, Log Clustering & Incident Root-Cause Platform"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.13.0",
+    "cryptography>=42.0.0",
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+    "httpx>=0.25.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.4.0",
+    "redis>=5.0.0",
+]
+
+[project.optional-dependencies]
+prod = [
+    "psycopg2-binary>=2.9.9",
+]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "ruff>=0.8.0",
+    "locust>=2.32.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]

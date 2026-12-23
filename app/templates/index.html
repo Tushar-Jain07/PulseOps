@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseOps — Multi-Service Observability & Incident Platform</title>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>PulseOps <span class="ver-tag">v2</span></h1>
+        <span class="subtitle">Multi-Service Observability &amp; Incident Platform</span>
+      </div>
+    </div>
+
+    <div class="status-group">
+      <select id="serviceFilter" aria-label="Filter by service" class="svc-select">
+        <option value="">All Services</option>
+      </select>
+      <span id="liveBadge" class="pill pill-live">● LIVE</span>
+      <span id="authBadge" class="pill pill-neutral">Auth: Demo</span>
+      <span id="queueBadge" class="pill pill-neutral">Queue: memory (0)</span>
+      <a href="/docs" target="_blank" class="pill pill-link">API Docs</a>
+      <a href="/metrics" target="_blank" class="pill pill-link">/metrics</a>
+    </div>
+  </header>
+
+  <section class="control-strip">
+    <div class="control-label">
+      <strong>Chaos &amp; Outage Simulator</strong>
+      <span id="outageStatusText" class="muted">All services nominal — click a button to inject a live outage.</span>
+    </div>
+    <div class="control-actions">
+      <button class="btn btn-warn" data-outage="db_slowdown">Trigger DB Slowdown</button>
+      <button class="btn btn-danger" data-outage="spike_500">Trigger 500 Spike</button>
+      <button class="btn btn-purple" data-outage="memory_leak">Trigger Memory Leak</button>
+      <button id="burstBtn" class="btn btn-ghost">Inject 60x Error Burst</button>
+      <button id="clearOutagesBtn" class="btn btn-ok">Clear Outages</button>
+    </div>
+  </section>
+
+  <main class="container">
+    <nav class="primary-nav" role="tablist">
+      <button class="nav-btn active" data-view="dashboard">Live Telemetry</button>
+      <button class="nav-btn" data-view="services">Services <span id="navSvcCount" class="nav-count">0</span></button>
+      <button class="nav-btn" data-view="keys">API Keys &amp; SDK</button>
+      <button class="nav-btn" data-view="admin">Retention &amp; Security</button>
+    </nav>
+
+    <!-- VIEW 1: LIVE TELEMETRY -->
+    <div id="view-dashboard" class="view-pane active">
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Throughput</div>
+          <div id="kpiRps" class="kpi-value">0.0</div>
+          <div id="kpiEvents" class="kpi-sub">0 events (15m)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Error Rate</div>
+          <div id="kpiErrorRate" class="kpi-value">0.0%</div>
+          <div id="kpiErrors" class="kpi-sub">0 errors</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Latency p95</div>
+          <div id="kpiP95" class="kpi-value">0 ms</div>
+          <div id="kpiLatSplit" class="kpi-sub">p50: 0 · p99: 0 ms</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Open Incidents</div>
+          <div id="kpiOpenInc" class="kpi-value">0</div>
+          <div id="kpiTotalInc" class="kpi-sub">0 total clustered</div>
+        </div>
+        <div class="kpi-card kpi-highlight">
+          <div class="kpi-title">Noise Reduction</div>
+          <div id="kpiNoise" class="kpi-value">0%</div>
+          <div class="kpi-sub">Duplicate errors collapsed</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Registered Services</div>
+          <div id="kpiServices" class="kpi-value">0</div>
+          <div id="kpiAnomaliesSub" class="kpi-sub">0 anomalies (15m)</div>
+        </div>
+      </section>
+
+      <section class="charts-grid">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Latency Percentiles (ms)</h2>
+            <div class="legend">
+              <span><i class="dot dot-p50"></i>p50</span>
+              <span><i class="dot dot-p95"></i>p95</span>
+              <span><i class="dot dot-p99"></i>p99</span>
+            </div>
+          </div>
+          <div id="latencyChart" class="chart-wrap"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Traffic &amp; Errors (per bucket)</h2>
+            <div class="legend">
+              <span><i class="dot dot-req"></i>Requests</span>
+              <span><i class="dot dot-err"></i>Errors (5xx)</span>
+            </div>
+          </div>
+          <div id="trafficChart" class="chart-wrap"></div>
+        </div>
+      </section>
+
+      <section class="workspace-grid">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Clustered Incidents</h2>
+            <div class="segmented">
+              <button class="seg-btn active" data-inc-filter="open">Open</button>
+              <button class="seg-btn" data-inc-filter="all">All</button>
+            </div>
+          </div>
+          <div id="incidentsList" class="list-stack">
+            <div class="empty">Loading incidents…</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="tabs">
+              <button class="tab-btn active" data-tab="alerts">Alerts &amp; Anomalies</button>
+              <button class="tab-btn" data-tab="endpoints">Top Endpoints</button>
+              <button class="tab-btn" data-tab="logs">Live Logs</button>
+            </div>
+            <button id="testAlertBtn" class="btn btn-xs btn-ghost">Test Alert</button>
+          </div>
+
+          <div id="tab-alerts" class="tab-pane active">
+            <div id="anomaliesList" class="list-stack compact"></div>
+            <h3 class="mini-head">Dispatched Alerts</h3>
+            <div id="alertsList" class="list-stack compact"></div>
+          </div>
+
+          <div id="tab-endpoints" class="tab-pane">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Service</th>
+                    <th>Endpoint</th>
+                    <th>Reqs</th>
+                    <th>Err%</th>
+                    <th>p95</th>
+                  </tr>
+                </thead>
+                <tbody id="endpointsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="tab-logs" class="tab-pane">
+            <div class="log-filters">
+              <select id="logLevelFilter">
+                <option value="">All Levels</option>
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="ERROR">ERROR</option>
+                <option value="WARNING">WARNING</option>
+                <option value="INFO">INFO</option>
+              </select>
+            </div>
+            <div id="logsList" class="logs-stream"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- VIEW 2: REGISTERED SERVICES -->
+    <div id="view-services" class="view-pane">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Connected &amp; Auto-Registered Services</h2>
+          <span class="muted small">Services appear automatically on first telemetry event or SDK registration.</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Service</th>
+                <th>App / Env</th>
+                <th>Status</th>
+                <th>Version / SDK</th>
+                <th>Events</th>
+                <th>Err%</th>
+                <th>Avg Latency</th>
+                <th>Open Inc</th>
+                <th>Last Seen</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="servicesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 3: API KEYS & PYTHON SDK -->
+    <div id="view-keys" class="view-pane">
+      <div class="two-col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Create Application API Key</h2>
+          </div>
+          <form id="createKeyForm" class="form-grid">
+            <label>Key Name
+              <input id="keyName" required placeholder="billing-prod-ingest" />
+            </label>
+            <label>Application Name
+              <input id="keyApp" required placeholder="ecommerce-suite" />
+            </label>
+            <label>Scopes (comma-separated)
+              <select id="keyScope">
+                <option value="ingest">ingest (write telemetry)</option>
+                <option value="ingest,read">ingest + read</option>
+                <option value="ingest,read,admin">admin (full access)</option>
+              </select>
+            </label>
+            <label>Allowed Services (optional, comma-separated)
+              <input id="keyServices" placeholder="billing-api, checkout-api (blank = all)" />
+            </label>
+            <button type="submit" class="btn btn-ok">Generate API Key</button>
+          </form>
+
+          <div id="newKeyBanner" class="secret-banner hidden">
+            <strong>Copy your API key now — it will not be shown again:</strong>
+            <div class="secret-row">
+              <code id="newKeyValue"></code>
+              <button id="copyKeyBtn" class="btn btn-xs btn-ghost">Copy</button>
+            </div>
+          </div>
+
+          <h3 class="mini-head">Issued Keys (SHA-256 hashed at rest)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name / App</th>
+                  <th>Prefix</th>
+                  <th>Scopes</th>
+                  <th>Reqs</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="keysTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Python SDK Quickstart</h2>
+          </div>
+          <p class="muted small" style="margin-bottom:10px">
+            Zero-dependency Python SDK (<code>pulseops_sdk/</code>) with background batching, auto service registration, function tracing, and one-line FastAPI middleware.
+          </p>
+          <pre class="code-block">from pulseops_sdk import PulseOpsClient, PulseOpsMiddleware
+
+telemetry = PulseOpsClient(
+    endpoint="http://127.0.0.1:8000",
+    api_key="po_live_your_key_here",
+    service="billing-api",
+    app_name="ecommerce-suite",
+    environment="prod",
+    version="1.2.0",
+)
+
+# 1. Manual log
+telemetry.log("/charges", method="POST", status_code=200, latency_ms=42.5)
+
+# 2. Decorator tracing + automatic exception capture
+@telemetry.trace("/jobs/reconcile")
+def reconcile():
+    ...
+
+# 3. FastAPI / Starlette one-line middleware
+app.add_middleware(PulseOpsMiddleware, client=telemetry)</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 4: DATA RETENTION & DEPLOYMENT SECURITY -->
+    <div id="view-admin" class="view-pane">
+      <div class="two-col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Data Retention Policy</h2>
+            <button id="pruneNowBtn" class="btn btn-xs btn-warn">Prune Now</button>
+          </div>
+          <form id="retentionForm" class="form-grid">
+            <label>Log Retention (days)
+              <input id="retDays" type="number" min="1" max="3650" required />
+            </label>
+            <label>Max Stored Log Events
+              <input id="retMaxEvents" type="number" min="100" max="50000000" required />
+            </label>
+            <label>Cleanup Interval (minutes)
+              <input id="retInterval" type="number" min="1" max="1440" required />
+            </label>
+            <label>Resolved Incident Retention (days)
+              <input id="retIncDays" type="number" min="1" max="3650" required />
+            </label>
+            <button type="submit" class="btn btn-ok">Save Policy</button>
+          </form>
+          <div id="retentionStats" class="muted small" style="margin-top:12px"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Secure Webhooks (SSRF Guard + HMAC)</h2>
+          </div>
+          <form id="webhookForm" class="form-grid">
+            <label>Name
+              <input id="whName" value="primary" required />
+            </label>
+            <label>Channel
+              <select id="whChannel">
+                <option value="slack">Slack</option>
+                <option value="discord">Discord</option>
+                <option value="generic">Generic HTTPS (HMAC signed)</option>
+              </select>
+            </label>
+            <label>Target URL
+              <input id="whUrl" type="url" placeholder="https://hooks.slack.com/services/..." required />
+            </label>
+            <label>HMAC Signing Secret (optional)
+              <input id="whSecret" type="password" autocomplete="new-password" placeholder="whsec_..." />
+            </label>
+            <label>Minimum Severity
+              <select id="whSeverity">
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="critical">critical</option>
+              </select>
+            </label>
+            <button type="submit" class="btn btn-ok">Save Secure Webhook</button>
+          </form>
+          <div id="webhookError" class="small" style="color:#fca5a5;margin-top:8px"></div>
+          <div id="webhooksList" class="list-stack compact" style="margin-top:12px"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head">
+          <h2>Deployment Security &amp; Audit Log</h2>
+          <span id="securityPosture" class="muted small"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Actor</th>
+                <th>Action</th>
+                <th>Resource</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="auditTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- RCA DRAWER -->
+  <aside id="rcaDrawer" class="drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <div id="drawerMeta" class="muted small"></div>
+          <h2 id="drawerTitle">Incident Details</h2>
+        </div>
+        <button id="drawerClose" class="btn btn-xs btn-ghost nowrap">✕ Close</button>
+      </div>
+      <div id="drawerBody" class="drawer-body"></div>
+      <div class="drawer-actions">
+        <button id="ackBtn" class="btn btn-warn">Acknowledge</button>
+        <button id="resolveBtn" class="btn btn-ok">Mark Resolved</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- LOGIN MODAL (shown automatically when AUTH_ENABLED=true and unauthenticated) -->
+  <div id="loginModal" class="drawer hidden" role="dialog" aria-modal="true">
+    <div class="drawer-backdrop"></div>
+    <div class="login-card">
+      <h2>Sign in to PulseOps</h2>
+      <p class="muted small" style="margin-bottom:12px">Authentication is enabled for this deployment.</p>
+      <form id="loginForm" class="form-grid">
+        <label>Username <input id="loginUser" required autocomplete="username" /></label>
+        <label>Password <input id="loginPass" type="password" required autocomplete="current-password" /></label>
+        <button type="submit" class="btn btn-ok">Sign In</button>
+      </form>
+      <div id="loginError" class="small" style="color:#fca5a5;margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
