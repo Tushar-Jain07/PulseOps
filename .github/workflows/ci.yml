@@ -25,7 +25,7 @@ jobs:
         run: ruff check app tests scripts
 
       - name: Run unit & API integration tests
-        run: pytest -v
+        run: python -m pytest -v
 
       - name: Run evaluation harness
         run: python scripts/evaluate.py
