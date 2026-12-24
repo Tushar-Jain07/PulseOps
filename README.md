@@ -133,11 +133,3 @@ python scripts/evaluate.py      # Evaluation & throughput benchmarks
 python examples/sdk_demo.py     # Demo external service shipping via Python SDK
 locust -f loadtest/locustfile.py --host http://127.0.0.1:8000 --headless -u 40 -r 10 -t 30s
 ```
-
----
-
-## Resume Bullets
-
-- *Built **PulseOps v2**, a multi-service Python/FastAPI observability platform with a zero-dependency **Python SDK** (batched shipping, auto service registration, ASGI middleware) and Redis/async queue ingestion (**1,800+ events/s** worker persistence, **<1 ms** batch enqueue).*
-- *Reduced alert noise by **98.0%** (202 errors → 4 incidents) via stack-trace normalization and SHA-256 fingerprinting; implemented hybrid anomaly detection (z-score, SLA, `scikit-learn` Isolation Forest) with **1.00 precision / recall** and **100%** citation-grounded RCA.*
-- *Engineered production security controls: **SHA-256 hashed per-app API keys** with service scoping/rotation/revocation, **RBAC** (`scrypt` + HMAC sessions), **SSRF-guarded HMAC-signed webhooks**, audit logging, and configurable **automated data retention pruning**.*
